@@ -32,6 +32,8 @@ let books = [
     coverImage: 'https://images.unsplash.com/photo-1544947950-fa07a98d237f?w=400',
     totalCopies: 5,
     availableCopies: 5,
+    viewCount: 0,
+    downloadCount: 0,
     createdAt: new Date().toISOString()
   },
   {
@@ -44,6 +46,8 @@ let books = [
     coverImage: 'https://images.unsplash.com/photo-1589998059170-ae7bb26b835e?w=400',
     totalCopies: 3,
     availableCopies: 3,
+    viewCount: 0,
+    downloadCount: 0,
     createdAt: new Date().toISOString()
   },
   {
@@ -56,6 +60,8 @@ let books = [
     coverImage: 'https://images.unsplash.com/photo-1495446815901-017307b13518?w=400',
     totalCopies: 4,
     availableCopies: 4,
+    viewCount: 0,
+    downloadCount: 0,
     createdAt: new Date().toISOString()
   },
   {
@@ -68,6 +74,8 @@ let books = [
     coverImage: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?w=400',
     totalCopies: 2,
     availableCopies: 2,
+    viewCount: 0,
+    downloadCount: 0,
     createdAt: new Date().toISOString()
   },
   {
@@ -80,6 +88,8 @@ let books = [
     coverImage: 'https://images.unsplash.com/photo-1481627834876-b7833e8f5570?w=400',
     totalCopies: 6,
     availableCopies: 6,
+    viewCount: 0,
+    downloadCount: 0,
     createdAt: new Date().toISOString()
   },
   {
@@ -92,6 +102,8 @@ let books = [
     coverImage: 'https://images.unsplash.com/photo-1512820790803-83ca734da794?w=400',
     totalCopies: 4,
     availableCopies: 4,
+    viewCount: 0,
+    downloadCount: 0,
     createdAt: new Date().toISOString()
   }
 ];
@@ -211,6 +223,7 @@ app.get('/api/books/:id', (req, res) => {
     if (!book) {
       return res.status(404).json({ message: 'Book not found' });
     }
+    book.viewCount = (book.viewCount || 0) + 1;
     res.json(book);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -375,6 +388,151 @@ app.get('/api/borrow/all', authMiddleware, (req, res) => {
     }));
     
     res.json(allBorrows);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+app.post('/api/books/:id/download', (req, res) => {
+  try {
+    const book = books.find(b => b._id === req.params.id);
+    if (!book) {
+      return res.status(404).json({ message: 'Book not found' });
+    }
+    book.downloadCount = (book.downloadCount || 0) + 1;
+    const bookData = JSON.stringify(book, null, 2);
+    const filename = `book_${book._id}.json`;
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(bookData);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+app.get('/api/statistics', (req, res) => {
+  try {
+    const totalBooks = books.length;
+    const totalCopies = books.reduce((sum, b) => sum + b.totalCopies, 0);
+    const availableCopies = books.reduce((sum, b) => sum + b.availableCopies, 0);
+    const totalViews = books.reduce((sum, b) => sum + (b.viewCount || 0), 0);
+    const totalDownloads = books.reduce((sum, b) => sum + (b.downloadCount || 0), 0);
+    const totalBorrows = borrows.length;
+    const activeBorrows = borrows.filter(b => b.status === 'borrowed').length;
+    
+    const categoryStats = {};
+    books.forEach(book => {
+      if (!categoryStats[book.category]) {
+        categoryStats[book.category] = {
+          count: 0,
+          totalViews: 0,
+          totalDownloads: 0
+        };
+      }
+      categoryStats[book.category].count++;
+      categoryStats[book.category].totalViews += book.viewCount || 0;
+      categoryStats[book.category].totalDownloads += book.downloadCount || 0;
+    });
+    
+    const popularBooks = [...books]
+      .sort((a, b) => (b.viewCount || 0) - (a.viewCount || 0))
+      .slice(0, 5)
+      .map(b => ({
+        _id: b._id,
+        title: b.title,
+        author: b.author,
+        viewCount: b.viewCount || 0,
+        downloadCount: b.downloadCount || 0
+      }));
+    
+    res.json({
+      overview: {
+        totalBooks,
+        totalCopies,
+        availableCopies,
+        borrowedCopies: totalCopies - availableCopies,
+        totalViews,
+        totalDownloads,
+        totalBorrows,
+        activeBorrows
+      },
+      categoryStats,
+      popularBooks
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+app.get('/api/export/books', (req, res) => {
+  try {
+    const format = req.query.format || 'json';
+    const data = books.map(b => ({
+      id: b._id,
+      title: b.title,
+      author: b.author,
+      isbn: b.isbn,
+      category: b.category,
+      description: b.description,
+      totalCopies: b.totalCopies,
+      availableCopies: b.availableCopies,
+      viewCount: b.viewCount || 0,
+      downloadCount: b.downloadCount || 0,
+      createdAt: b.createdAt
+    }));
+    
+    if (format === 'csv') {
+      const csvHeader = 'ID,标题,作者,ISBN,分类,总副本数,可用副本数,阅读量,下载量,创建时间\n';
+      const csvData = data.map(b => 
+        `${b.id},"${b.title}","${b.author}",${b.isbn},"${b.category}",${b.totalCopies},${b.availableCopies},${b.viewCount},${b.downloadCount},${b.createdAt}`
+      ).join('\n');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="books_export.csv"');
+      res.send('\uFEFF' + csvHeader + csvData);
+    } else {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', 'attachment; filename="books_export.json"');
+      res.json(data);
+    }
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+app.get('/api/export/borrows', authMiddleware, (req, res) => {
+  try {
+    const format = req.query.format || 'json';
+    let data = borrows;
+    
+    if (req.user.role !== 'admin') {
+      data = borrows.filter(b => b.user === req.user._id);
+    }
+    
+    const exportData = data.map(b => ({
+      id: b._id,
+      userId: b.user,
+      userName: users.find(u => u._id === b.user)?.name || 'Unknown',
+      bookId: b.book,
+      bookTitle: books.find(book => book._id === b.book)?.title || 'Unknown',
+      borrowDate: b.borrowDate,
+      dueDate: b.dueDate,
+      returnDate: b.returnDate || '',
+      status: b.status
+    }));
+    
+    if (format === 'csv') {
+      const csvHeader = 'ID,用户ID,用户名,图书ID,图书名称,借阅日期,到期日期,归还日期,状态\n';
+      const csvData = exportData.map(b => 
+        `${b.id},${b.userId},"${b.userName}",${b.bookId},"${b.bookTitle}",${b.borrowDate},${b.dueDate},${b.returnDate},${b.status}`
+      ).join('\n');
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="borrows_export.csv"');
+      res.send('\uFEFF' + csvHeader + csvData);
+    } else {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', 'attachment; filename="borrows_export.json"');
+      res.json(exportData);
+    }
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
