@@ -3,8 +3,31 @@ const Book = require('../models/Book');
 // Get all books
 exports.getBooks = async (req, res) => {
   try {
-    const books = await Book.find();
-    res.json(books);
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const skip = (page - 1) * limit;
+    const sortBy = req.query.sortBy || 'createdAt';
+    const sortOrder = req.query.sortOrder === 'asc' ? 1 : -1;
+
+    const [books, total] = await Promise.all([
+      Book.find()
+        .sort({ [sortBy]: sortOrder })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Book.countDocuments()
+    ]);
+
+    res.json({
+      books,
+      pagination: {
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+        totalBooks: total,
+        hasNextPage: page < Math.ceil(total / limit),
+        hasPrevPage: page > 1
+      }
+    });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -13,7 +36,7 @@ exports.getBooks = async (req, res) => {
 // Get book by ID
 exports.getBookById = async (req, res) => {
   try {
-    const book = await Book.findById(req.params.id);
+    const book = await Book.findById(req.params.id).lean();
     if (!book) {
       return res.status(404).json({ message: 'Book not found' });
     }
@@ -28,8 +51,7 @@ exports.createBook = async (req, res) => {
   try {
     const { title, author, isbn, category, description, coverImage, totalCopies } = req.body;
 
-    // Check if book with same ISBN exists
-    const bookExists = await Book.findOne({ isbn });
+    const bookExists = await Book.findOne({ isbn }).select('_id');
     if (bookExists) {
       return res.status(400).json({ message: 'Book with this ISBN already exists' });
     }
@@ -56,36 +78,37 @@ exports.updateBook = async (req, res) => {
   try {
     const { title, author, isbn, category, description, coverImage, totalCopies } = req.body;
 
-    // Check if book exists
     const book = await Book.findById(req.params.id);
     if (!book) {
       return res.status(404).json({ message: 'Book not found' });
     }
 
-    // Check if ISBN is being changed and if new ISBN already exists
     if (isbn && isbn !== book.isbn) {
-      const bookExists = await Book.findOne({ isbn });
+      const bookExists = await Book.findOne({ isbn }).select('_id');
       if (bookExists) {
         return res.status(400).json({ message: 'Book with this ISBN already exists' });
       }
     }
 
-    // Update book
+    const updateData = {
+      ...(title && { title }),
+      ...(author && { author }),
+      ...(isbn && { isbn }),
+      ...(category && { category }),
+      ...(description !== undefined && { description }),
+      ...(coverImage !== undefined && { coverImage }),
+    };
+
+    if (totalCopies !== undefined) {
+      updateData.availableCopies = Math.min(totalCopies, book.availableCopies + (totalCopies - book.totalCopies));
+      updateData.totalCopies = totalCopies;
+    }
+
     const updatedBook = await Book.findByIdAndUpdate(
       req.params.id,
-      {
-        title,
-        author,
-        isbn,
-        category,
-        description,
-        coverImage,
-        totalCopies,
-        // Update available copies if total copies changed
-        availableCopies: totalCopies ? Math.min(totalCopies, book.availableCopies + (totalCopies - book.totalCopies)) : book.availableCopies
-      },
-      { new: true }
-    );
+      updateData,
+      { new: true, runValidators: true }
+    ).lean();
 
     res.json(updatedBook);
   } catch (error) {
@@ -96,12 +119,10 @@ exports.updateBook = async (req, res) => {
 // Delete book
 exports.deleteBook = async (req, res) => {
   try {
-    const book = await Book.findById(req.params.id);
+    const book = await Book.findByIdAndDelete(req.params.id).select('_id');
     if (!book) {
       return res.status(404).json({ message: 'Book not found' });
     }
-
-    await book.remove();
     res.json({ message: 'Book deleted successfully' });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -111,23 +132,44 @@ exports.deleteBook = async (req, res) => {
 // Search books
 exports.searchBooks = async (req, res) => {
   try {
-    const { keyword, category } = req.query;
+    const { keyword, category, available } = req.query;
+    const page = parseInt(req.query.page) || 1;
+    const limit = parseInt(req.query.limit) || 20;
+    const skip = (page - 1) * limit;
+
     let query = {};
 
     if (keyword) {
-      query.$or = [
-        { title: { $regex: keyword, $options: 'i' } },
-        { author: { $regex: keyword, $options: 'i' } },
-        { isbn: { $regex: keyword, $options: 'i' } }
-      ];
+      query.$text = { $search: keyword };
     }
 
     if (category) {
       query.category = category;
     }
 
-    const books = await Book.find(query);
-    res.json(books);
+    if (available !== undefined) {
+      query.availableCopies = available === 'true' ? { $gt: 0 } : 0;
+    }
+
+    const [books, total] = await Promise.all([
+      Book.find(query)
+        .sort(keyword ? { score: { $meta: 'textScore' } } : { createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Book.countDocuments(query)
+    ]);
+
+    res.json({
+      books,
+      pagination: {
+        currentPage: page,
+        totalPages: Math.ceil(total / limit),
+        totalBooks: total,
+        hasNextPage: page < Math.ceil(total / limit),
+        hasPrevPage: page > 1
+      }
+    });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

@@ -20,7 +20,8 @@ const bookSchema = new mongoose.Schema({
   category: {
     type: String,
     required: true,
-    trim: true
+    trim: true,
+    index: true
   },
   description: {
     type: String,
@@ -41,8 +42,13 @@ const bookSchema = new mongoose.Schema({
   },
   createdAt: {
     type: Date,
-    default: Date.now
+    default: Date.now,
+    index: true
   }
 });
+
+bookSchema.index({ title: 'text', author: 'text', isbn: 'text' });
+
+bookSchema.index({ category: 1, availableCopies: 1 });
 
 module.exports = mongoose.model('Book', bookSchema);
